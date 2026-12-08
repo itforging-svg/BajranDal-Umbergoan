@@ -1,4 +1,4 @@
-import { mutation, query } from "./_generated/server";
+import { internalMutation, mutation, query } from "./_generated/server";
 import { v } from "convex/values";
 import { INACTIVITY_TIMEOUT_MS, requireAdmin } from "./lib/session";
 
@@ -243,5 +243,34 @@ export const changeAdminPassword = mutation({
     const nextHash = await hashPasswordPbkdf2(newPassword);
     await ctx.db.patch(user._id, { passwordHash: nextHash });
     return { ok: true };
+  },
+});
+
+export const upsertAdminUser = internalMutation({
+  args: {
+    username: v.string(),
+    password: v.string(),
+    displayName: v.string(),
+  },
+  handler: async (ctx, { username, password, displayName }) => {
+    const cleanUser = username.trim().toLowerCase();
+    const passwordHash = await hashPasswordPbkdf2(password);
+    const existing = await ctx.db
+      .query("adminUsers")
+      .withIndex("by_username", (q) => q.eq("username", cleanUser))
+      .first();
+
+    if (existing) {
+      await ctx.db.patch(existing._id, { passwordHash, displayName });
+      return { action: "updated", username: cleanUser };
+    }
+
+    await ctx.db.insert("adminUsers", {
+      username: cleanUser,
+      passwordHash,
+      displayName,
+      createdAt: Date.now(),
+    });
+    return { action: "created", username: cleanUser };
   },
 });
