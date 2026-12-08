@@ -4,9 +4,11 @@ import {
   Database,
   Download,
   FileText,
+  LayoutDashboard,
   Printer,
   RotateCcw,
   Save,
+  X,
 } from "lucide-react";
 import {
   INITIAL_MEMBER_INFO_DATA,
@@ -18,6 +20,12 @@ import {
   MembershipAppFormA4,
   MembershipAppFormData,
 } from "./components/MembershipAppFormA4";
+import { AdminSession, LoginPage } from "./components/LoginPage";
+import {
+  Dashboard,
+  SavedMemberInfoRecord,
+  SavedMembershipAppRecord,
+} from "./components/Dashboard";
 import {
   convexApi,
   convexClient,
@@ -26,16 +34,23 @@ import {
 } from "./lib/convexClient";
 import { downloadElementAsA4Pdf } from "./lib/pdfExport";
 
-type ActiveForm = "member-info" | "membership-app";
+type ActiveView = "member-info" | "membership-app" | "dashboard";
 
 export function App() {
-  const [activeForm, setActiveForm] = useState<ActiveForm>("member-info");
+  const [activeView, setActiveView] = useState<ActiveView>("member-info");
   const [memberInfo, setMemberInfo] = useState<MemberInfoFormData>(
     INITIAL_MEMBER_INFO_DATA,
   );
   const [membershipApp, setMembershipApp] = useState<MembershipAppFormData>(
     INITIAL_MEMBERSHIP_APP_DATA,
   );
+
+  // Edit mode tracking
+  const [editingForm1Id, setEditingForm1Id] = useState<string | null>(null);
+  const [editingForm2Id, setEditingForm2Id] = useState<string | null>(null);
+
+  // Admin auth session
+  const [session, setSession] = useState<AdminSession | null>(null);
 
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -46,6 +61,37 @@ export function App() {
   const [previewScale, setPreviewScale] = useState(1);
 
   const sheetRef = useRef<HTMLDivElement | null>(null);
+
+  // Restore saved admin session token on mount
+  useEffect(() => {
+    const token = localStorage.getItem("bd_admin_token");
+    if (!token) return;
+
+    if (isConvexConfigured && convexClient) {
+      convexClient
+        .query(convexApi.auth.verifySession, { token })
+        .then((res) => {
+          if (res) {
+            setSession({
+              token,
+              username: res.username,
+              displayName: res.displayName,
+            });
+          } else {
+            localStorage.removeItem("bd_admin_token");
+          }
+        })
+        .catch(() => {
+          localStorage.removeItem("bd_admin_token");
+        });
+    } else if (token === "local-admin-session") {
+      setSession({
+        token,
+        username: "admin",
+        displayName: "Khand Admin",
+      });
+    }
+  }, []);
 
   // Scale A4 sheet to fit mobile screens without breaking 210mm x 297mm PDF/print
   useEffect(() => {
@@ -71,11 +117,15 @@ export function App() {
   };
 
   const handleSave = async () => {
+    if (activeView === "dashboard") return;
     setSaving(true);
     try {
-      if (activeForm === "member-info") {
+      if (activeView === "member-info") {
         if (!memberInfo.name.trim()) {
-          showStatus("error", "कृपया नाम दर्ज करें / Please enter Name before saving.");
+          showStatus(
+            "error",
+            "कृपया नाम दर्ज करें / Please enter Name before saving.",
+          );
           setSaving(false);
           return;
         }
@@ -84,24 +134,46 @@ export function App() {
           const photoStorageId = await uploadDataUrlToConvex(
             memberInfo.photoDataUrl,
           );
-          const { photoDataUrl: _unused, ...rest } = memberInfo;
-          await convexClient.mutation(convexApi.submissions.saveMemberInfoForm, {
-            ...rest,
-            photoStorageId,
-          });
-          showStatus("success", "Form 1 saved to Convex DB successfully!");
+          const { photoDataUrl, ...rest } = memberInfo;
+
+          if (editingForm1Id) {
+            await convexClient.mutation(
+              convexApi.submissions.updateMemberInfoForm,
+              {
+                id: editingForm1Id,
+                ...rest,
+                photoStorageId,
+                clearPhoto: photoDataUrl === null,
+              },
+            );
+            showStatus("success", "Form 1 record updated in Convex DB!");
+          } else {
+            const newId = await convexClient.mutation(
+              convexApi.submissions.saveMemberInfoForm,
+              {
+                ...rest,
+                photoStorageId,
+              },
+            );
+            setEditingForm1Id(newId as string);
+            showStatus("success", "Form 1 saved to Convex DB!");
+          }
         } else {
           const existing = JSON.parse(
             localStorage.getItem("bd_member_info_forms") || "[]",
           );
-          existing.unshift({ ...memberInfo, savedAt: new Date().toISOString() });
+          existing.unshift({
+            ...memberInfo,
+            _id: `local-${Date.now()}`,
+            createdAt: Date.now(),
+          });
           localStorage.setItem(
             "bd_member_info_forms",
             JSON.stringify(existing.slice(0, 20)),
           );
           showStatus(
             "info",
-            "Saved locally. Set VITE_CONVEX_URL (run `npx convex dev`) to sync to Convex DB.",
+            "Saved locally. Set VITE_CONVEX_URL to sync to Convex DB.",
           );
         }
       } else {
@@ -128,31 +200,52 @@ export function App() {
           ]);
 
           const {
-            photoDataUrl: _p,
-            aadhaarFrontDataUrl: _f,
-            aadhaarBackDataUrl: _b,
-            otherIdDataUrl: _o,
+            photoDataUrl,
+            aadhaarFrontDataUrl,
+            aadhaarBackDataUrl,
+            otherIdDataUrl,
             ...rest
           } = membershipApp;
 
-          await convexClient.mutation(
-            convexApi.submissions.saveMembershipApplication,
-            {
-              ...rest,
-              photoStorageId,
-              aadhaarFrontStorageId,
-              aadhaarBackStorageId,
-              otherIdStorageId,
-            },
-          );
-          showStatus("success", "Form 2 saved to Convex DB successfully!");
+          if (editingForm2Id) {
+            await convexClient.mutation(
+              convexApi.submissions.updateMembershipApplication,
+              {
+                id: editingForm2Id,
+                ...rest,
+                photoStorageId,
+                aadhaarFrontStorageId,
+                aadhaarBackStorageId,
+                otherIdStorageId,
+                clearPhoto: photoDataUrl === null,
+                clearAadhaarFront: aadhaarFrontDataUrl === null,
+                clearAadhaarBack: aadhaarBackDataUrl === null,
+                clearOtherId: otherIdDataUrl === null,
+              },
+            );
+            showStatus("success", "Form 2 record updated in Convex DB!");
+          } else {
+            const newId = await convexClient.mutation(
+              convexApi.submissions.saveMembershipApplication,
+              {
+                ...rest,
+                photoStorageId,
+                aadhaarFrontStorageId,
+                aadhaarBackStorageId,
+                otherIdStorageId,
+              },
+            );
+            setEditingForm2Id(newId as string);
+            showStatus("success", "Form 2 saved to Convex DB!");
+          }
         } else {
           const existing = JSON.parse(
             localStorage.getItem("bd_membership_apps") || "[]",
           );
           existing.unshift({
             ...membershipApp,
-            savedAt: new Date().toISOString(),
+            _id: `local-${Date.now()}`,
+            createdAt: Date.now(),
           });
           localStorage.setItem(
             "bd_membership_apps",
@@ -160,7 +253,7 @@ export function App() {
           );
           showStatus(
             "info",
-            "Saved locally. Set VITE_CONVEX_URL (run `npx convex dev`) to sync to Convex DB.",
+            "Saved locally. Set VITE_CONVEX_URL to sync to Convex DB.",
           );
         }
       }
@@ -179,12 +272,12 @@ export function App() {
     setExporting(true);
     try {
       const personName =
-        activeForm === "member-info"
+        activeView === "member-info"
           ? memberInfo.name.trim() || "Member-Info-Form"
           : membershipApp.fullName.trim() || "Membership-Application-Form";
       const safeName = personName.replace(/[^\w\u0900-\u097F-]+/g, "_");
       const prefix =
-        activeForm === "member-info" ? "BajrangDal_Form1" : "BajrangDal_Form2";
+        activeView === "member-info" ? "BajrangDal_Form1" : "BajrangDal_Form2";
       await downloadElementAsA4Pdf(sheetRef.current, `${prefix}_${safeName}.pdf`);
       showStatus("success", "A4 PDF downloaded!");
     } catch (err) {
@@ -198,13 +291,111 @@ export function App() {
   };
 
   const handleReset = () => {
-    if (activeForm === "member-info") {
+    if (activeView === "member-info") {
       setMemberInfo(INITIAL_MEMBER_INFO_DATA);
-    } else {
+      setEditingForm1Id(null);
+    } else if (activeView === "membership-app") {
       setMembershipApp(INITIAL_MEMBERSHIP_APP_DATA);
+      setEditingForm2Id(null);
     }
-    showStatus("info", "Form cleared.");
+    showStatus("info", "Form cleared (New Entry mode).");
   };
+
+  const handleEditForm1 = (rec: SavedMemberInfoRecord) => {
+    setMemberInfo({
+      districtUnit: rec.districtUnit,
+      name: rec.name,
+      photoDataUrl: rec.photoUrl,
+      currentAddressLine1: rec.currentAddressLine1,
+      currentAddressLine2: rec.currentAddressLine2,
+      currentCity: rec.currentCity,
+      currentDistrict: rec.currentDistrict,
+      currentState: rec.currentState,
+      currentPincode: rec.currentPincode,
+      permanentCity: rec.permanentCity,
+      permanentDistrict: rec.permanentDistrict,
+      permanentState: rec.permanentState,
+      permanentPincode: rec.permanentPincode,
+      mobile1: rec.mobile1,
+      mobile2: rec.mobile2,
+      email: rec.email,
+      birthDate: rec.birthDate,
+      age: rec.age,
+      gender: rec.gender,
+      bloodGroup: rec.bloodGroup,
+      maritalStatus: rec.maritalStatus,
+      religion: rec.religion,
+      aadhaarNo: rec.aadhaarNo,
+      qualification: rec.qualification,
+      profession: rec.profession,
+      workAddress: rec.workAddress,
+      vhpTenure: rec.vhpTenure,
+      vhpPosition: rec.vhpPosition,
+      vhpArea: rec.vhpArea,
+      vhpTraining: rec.vhpTraining,
+      reference: rec.reference,
+      otherInfo: rec.otherInfo,
+    });
+    setEditingForm1Id(rec._id);
+    setActiveView("member-info");
+    showStatus("info", `Editing Form 1: ${rec.name}`);
+  };
+
+  const handleEditForm2 = (rec: SavedMembershipAppRecord) => {
+    setMembershipApp({
+      applicationId: rec.applicationId,
+      applicationDate: rec.applicationDate,
+      membershipType: rec.membershipType,
+      khandUnit: rec.khandUnit,
+      fullName: rec.fullName,
+      birthDate: rec.birthDate,
+      age: rec.age,
+      gender: rec.gender,
+      bloodGroup: rec.bloodGroup,
+      maritalStatus: rec.maritalStatus,
+      religion: rec.religion,
+      language: rec.language,
+      photoDataUrl: rec.photoUrl,
+      mobileNumber: rec.mobileNumber,
+      whatsappNumber: rec.whatsappNumber,
+      email: rec.email,
+      currentAddress: rec.currentAddress,
+      permanentAddress: rec.permanentAddress,
+      qualification: rec.qualification,
+      profession: rec.profession,
+      designationWorkPlace: rec.designationWorkPlace,
+      officeAddress: rec.officeAddress,
+      aadhaarNumber: rec.aadhaarNumber,
+      aadhaarFrontDataUrl: rec.aadhaarFrontUrl,
+      aadhaarBackDataUrl: rec.aadhaarBackUrl,
+      otherIdDataUrl: rec.otherIdUrl,
+      referenceName: rec.referenceName,
+      referenceMobile: rec.referenceMobile,
+      declarationDate: rec.declarationDate,
+      membershipStatus: rec.membershipStatus,
+      membershipId: rec.membershipId,
+      verifiedBy: rec.verifiedBy,
+      remarks: rec.remarks,
+    });
+    setEditingForm2Id(rec._id);
+    setActiveView("membership-app");
+    showStatus("info", `Editing Form 2: ${rec.fullName}`);
+  };
+
+  const handleLogout = async () => {
+    const token = session?.token;
+    localStorage.removeItem("bd_admin_token");
+    setSession(null);
+    if (token && isConvexConfigured && convexClient) {
+      await convexClient
+        .mutation(convexApi.auth.logoutAdmin, { token })
+        .catch(() => {});
+    }
+  };
+
+  const isEditingCurrent =
+    (activeView === "member-info" && editingForm1Id !== null) ||
+    (activeView === "membership-app" && editingForm2Id !== null);
 
   return (
     <div className="min-h-screen bg-stone-200 pb-10">
@@ -232,13 +423,13 @@ export function App() {
             </div>
           </div>
 
-          {/* Form Switcher */}
-          <div className="flex rounded-xl bg-stone-100 p-1 border border-stone-200">
+          {/* View Switcher */}
+          <div className="flex flex-wrap rounded-xl bg-stone-100 p-1 border border-stone-200">
             <button
               type="button"
-              onClick={() => setActiveForm("member-info")}
+              onClick={() => setActiveView("member-info")}
               className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
-                activeForm === "member-info"
+                activeView === "member-info"
                   ? "bg-stone-900 text-white shadow-sm"
                   : "text-stone-700 hover:bg-stone-200/70"
               }`}
@@ -248,9 +439,9 @@ export function App() {
             </button>
             <button
               type="button"
-              onClick={() => setActiveForm("membership-app")}
+              onClick={() => setActiveView("membership-app")}
               className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
-                activeForm === "membership-app"
+                activeView === "membership-app"
                   ? "bg-[#c81e1e] text-white shadow-sm"
                   : "text-stone-700 hover:bg-stone-200/70"
               }`}
@@ -258,49 +449,86 @@ export function App() {
               <FileText className="h-3.5 w-3.5" />
               <span>Form 2: सदस्यता आवेदन</span>
             </button>
+            <button
+              type="button"
+              onClick={() => setActiveView("dashboard")}
+              className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                activeView === "dashboard"
+                  ? "bg-amber-600 text-white shadow-sm"
+                  : "text-stone-700 hover:bg-stone-200/70"
+              }`}
+            >
+              <LayoutDashboard className="h-3.5 w-3.5" />
+              <span>Dashboard</span>
+            </button>
           </div>
 
-          {/* Action Buttons */}
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={handleSave}
-              disabled={saving}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
-            >
-              <Save className="h-3.5 w-3.5" />
-              <span>{saving ? "Saving..." : "Save"}</span>
-            </button>
+          {/* Form Action Buttons */}
+          {activeView !== "dashboard" && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleSave}
+                disabled={saving}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+              >
+                <Save className="h-3.5 w-3.5" />
+                <span>
+                  {saving
+                    ? "Saving..."
+                    : isEditingCurrent
+                      ? "Update Record"
+                      : "Save to DB"}
+                </span>
+              </button>
 
-            <button
-              type="button"
-              onClick={handleDownloadPdf}
-              disabled={exporting}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-orange-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-orange-700 disabled:opacity-50 cursor-pointer"
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span>{exporting ? "Generating..." : "Download A4 PDF"}</span>
-            </button>
+              <button
+                type="button"
+                onClick={handleDownloadPdf}
+                disabled={exporting}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-orange-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-orange-700 disabled:opacity-50 cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>{exporting ? "Generating..." : "Download A4 PDF"}</span>
+              </button>
 
-            <button
-              type="button"
-              onClick={() => window.print()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-bold text-stone-800 hover:bg-stone-100 cursor-pointer"
-            >
-              <Printer className="h-3.5 w-3.5" />
-              <span>Print A4</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-bold text-stone-800 hover:bg-stone-100 cursor-pointer"
+              >
+                <Printer className="h-3.5 w-3.5" />
+                <span>Print A4</span>
+              </button>
 
+              <button
+                type="button"
+                onClick={handleReset}
+                title="Clear Form / New Entry"
+                className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-stone-600 hover:bg-stone-100 cursor-pointer"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Edit Mode Banner */}
+        {isEditingCurrent && (
+          <div className="flex items-center justify-center gap-3 border-t border-amber-200 bg-amber-50 px-4 py-1 text-xs font-semibold text-amber-900">
+            <span>
+              Editing Saved Record — Click &quot;Update Record&quot; to save changes in Convex DB.
+            </span>
             <button
               type="button"
               onClick={handleReset}
-              title="Clear Form"
-              className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-stone-600 hover:bg-stone-100 cursor-pointer"
+              className="inline-flex items-center gap-1 rounded bg-amber-200/80 px-2 py-0.5 text-[11px] font-bold text-amber-950 hover:bg-amber-300 cursor-pointer"
             >
-              <RotateCcw className="h-3.5 w-3.5" />
+              <X className="h-3 w-3" />
+              New Form
             </button>
           </div>
-        </div>
+        )}
 
         {statusMsg && (
           <div
@@ -320,35 +548,48 @@ export function App() {
         )}
       </header>
 
-      {/* A4 Sheet Preview Container */}
-      <main className="mt-4 flex justify-center px-3 print:mt-0 print:px-0">
-        <div
-          className="a4-wrapper origin-top"
-          style={
-            previewScale < 1
-              ? {
-                  transform: `scale(${previewScale})`,
-                  height: `${1123 * previewScale}px`,
-                  width: "210mm",
-                }
-              : undefined
-          }
-        >
-          {activeForm === "member-info" ? (
-            <MemberInfoFormA4
-              data={memberInfo}
-              onChange={setMemberInfo}
-              sheetRef={sheetRef}
-            />
-          ) : (
-            <MembershipAppFormA4
-              data={membershipApp}
-              onChange={setMembershipApp}
-              sheetRef={sheetRef}
-            />
-          )}
-        </div>
-      </main>
+      {/* Main Content */}
+      {activeView === "dashboard" ? (
+        session ? (
+          <Dashboard
+            session={session}
+            onLogout={handleLogout}
+            onEditForm1={handleEditForm1}
+            onEditForm2={handleEditForm2}
+          />
+        ) : (
+          <LoginPage onLoginSuccess={setSession} />
+        )
+      ) : (
+        <main className="mt-4 flex justify-center px-3 print:mt-0 print:px-0">
+          <div
+            className="a4-wrapper origin-top"
+            style={
+              previewScale < 1
+                ? {
+                    transform: `scale(${previewScale})`,
+                    height: `${1123 * previewScale}px`,
+                    width: "210mm",
+                  }
+                : undefined
+            }
+          >
+            {activeView === "member-info" ? (
+              <MemberInfoFormA4
+                data={memberInfo}
+                onChange={setMemberInfo}
+                sheetRef={sheetRef}
+              />
+            ) : (
+              <MembershipAppFormA4
+                data={membershipApp}
+                onChange={setMembershipApp}
+                sheetRef={sheetRef}
+              />
+            )}
+          </div>
+        </main>
+      )}
     </div>
   );
 }

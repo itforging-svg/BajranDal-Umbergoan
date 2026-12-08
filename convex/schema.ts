@@ -2,6 +2,20 @@ import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 
 export default defineSchema({
+  // Admin accounts for Dashboard login
+  adminUsers: defineTable({
+    username: v.string(),
+    passwordHash: v.string(),
+    displayName: v.string(),
+    createdAt: v.number(),
+  }).index("by_username", ["username"]),
+
+  adminSessions: defineTable({
+    token: v.string(),
+    username: v.string(),
+    expiresAt: v.number(),
+  }).index("by_token", ["token"]),
+
   // Form 1: सदस्य - कार्यकर्ता परिचय प्रपत्र / Member Information Form (VHP / Bajrang Dal)
   memberInfoForms: defineTable({
     districtUnit: v.string(),
@@ -37,6 +51,7 @@ export default defineSchema({
     reference: v.string(),
     otherInfo: v.string(),
     createdAt: v.number(),
+    updatedAt: v.optional(v.number()),
   }).index("by_createdAt", ["createdAt"]),
 
   // Form 2: सदस्यता आवेदन पत्र / Membership Application Form (Umargaon, Khand Team)
@@ -75,5 +90,6 @@ export default defineSchema({
     verifiedBy: v.string(),
     remarks: v.string(),
     createdAt: v.number(),
+    updatedAt: v.optional(v.number()),
   }).index("by_createdAt", ["createdAt"]),
 });

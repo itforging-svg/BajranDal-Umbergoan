@@ -16,19 +16,21 @@ export const convexClient = isConvexConfigured
 export const convexApi = anyApi;
 
 /**
- * Uploads a data URL (from live camera or file input) to Convex File Storage
- * and returns the storageId. Returns undefined if Convex is not configured.
+ * Uploads a new `data:` URL (from live camera or file input) to Convex File Storage
+ * and returns the storageId. If `value` is null or already an existing `http(s)://`
+ * Convex URL (during Edit mode), returns undefined so the existing storageId is kept.
  */
 export async function uploadDataUrlToConvex(
-  dataUrl: string | null,
+  value: string | null,
 ): Promise<string | undefined> {
-  if (!dataUrl || !convexClient) return undefined;
+  if (!value || !convexClient) return undefined;
+  if (!value.startsWith("data:")) return undefined;
 
   const uploadUrl = await convexClient.mutation(
     convexApi.files.generateUploadUrl,
     {},
   );
-  const blob = await (await fetch(dataUrl)).blob();
+  const blob = await (await fetch(value)).blob();
 
   const res = await fetch(uploadUrl, {
     method: "POST",
