@@ -1,5 +1,6 @@
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
+import { INACTIVITY_TIMEOUT_MS, requireAdmin } from "./lib/session";
 
 async function sha256Hex(input: string): Promise<string> {
   const data = new TextEncoder().encode(input);
@@ -9,15 +10,79 @@ async function sha256Hex(input: string): Promise<string> {
     .join("");
 }
 
-function randomToken(): string {
-  const bytes = new Uint8Array(24);
-  crypto.getRandomValues(bytes);
+function toHex(bytes: Uint8Array): string {
   return Array.from(bytes)
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
 }
 
-const INACTIVITY_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
+function fromHex(hex: string): Uint8Array {
+  const arr = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < arr.length; i++) {
+    arr[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return arr;
+}
+
+async function hashPasswordPbkdf2(password: string): Promise<string> {
+  const salt = new Uint8Array(16);
+  crypto.getRandomValues(salt);
+  const keyMaterial = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(password),
+    "PBKDF2",
+    false,
+    ["deriveBits"],
+  );
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", salt, iterations: 100_000, hash: "SHA-256" },
+    keyMaterial,
+    256,
+  );
+  return `pbkdf2:${toHex(salt)}:${toHex(new Uint8Array(bits))}`;
+}
+
+async function verifyPassword(
+  password: string,
+  storedHash: string,
+): Promise<{ valid: boolean; needsUpgrade: boolean }> {
+  if (storedHash.startsWith("pbkdf2:")) {
+    const [, saltHex, hashHex] = storedHash.split(":");
+    if (!saltHex || !hashHex) return { valid: false, needsUpgrade: false };
+    const saltBytes = fromHex(saltHex);
+    const keyMaterial = await crypto.subtle.importKey(
+      "raw",
+      new TextEncoder().encode(password),
+      "PBKDF2",
+      false,
+      ["deriveBits"],
+    );
+    const bits = await crypto.subtle.deriveBits(
+      {
+        name: "PBKDF2",
+        salt: saltBytes.buffer as ArrayBuffer,
+        iterations: 100_000,
+        hash: "SHA-256",
+      },
+      keyMaterial,
+      256,
+    );
+    return {
+      valid: toHex(new Uint8Array(bits)) === hashHex,
+      needsUpgrade: false,
+    };
+  }
+
+  // Legacy SHA-256 check (auto-upgrades on successful login)
+  const legacyHash = await sha256Hex(password);
+  return { valid: legacyHash === storedHash, needsUpgrade: true };
+}
+
+function randomToken(): string {
+  const bytes = new Uint8Array(24);
+  crypto.getRandomValues(bytes);
+  return toHex(bytes);
+}
 
 export const loginAdmin = mutation({
   args: {
@@ -30,7 +95,7 @@ export const loginAdmin = mutation({
     // Seed default admin on first login if no admin users exist
     const existingAny = await ctx.db.query("adminUsers").first();
     if (!existingAny) {
-      const defaultHash = await sha256Hex("Bajrang@2026");
+      const defaultHash = await hashPasswordPbkdf2("Bajrang@2026");
       await ctx.db.insert("adminUsers", {
         username: "admin",
         passwordHash: defaultHash,
@@ -45,15 +110,32 @@ export const loginAdmin = mutation({
       .first();
 
     if (!user) {
-      throw new Error("Invalid username or password.");
+      return { ok: false as const, error: "Invalid username or password." };
     }
 
-    const inputHash = await sha256Hex(password);
-    if (inputHash !== user.passwordHash) {
-      throw new Error("Invalid username or password.");
+    const { valid, needsUpgrade } = await verifyPassword(
+      password,
+      user.passwordHash,
+    );
+    if (!valid) {
+      return { ok: false as const, error: "Invalid username or password." };
     }
 
+    if (needsUpgrade) {
+      const upgraded = await hashPasswordPbkdf2(password);
+      await ctx.db.patch(user._id, { passwordHash: upgraded });
+    }
+
+    // Prune expired/inactive sessions
     const now = Date.now();
+    const oldSessions = await ctx.db.query("adminSessions").collect();
+    for (const s of oldSessions) {
+      const lastActive = s.lastActiveAt ?? s._creationTime;
+      if (s.expiresAt < now || now - lastActive > INACTIVITY_TIMEOUT_MS) {
+        await ctx.db.delete(s._id);
+      }
+    }
+
     const token = randomToken();
     const expiresAt = now + 7 * 24 * 60 * 60 * 1000;
     await ctx.db.insert("adminSessions", {
@@ -64,6 +146,7 @@ export const loginAdmin = mutation({
     });
 
     return {
+      ok: true as const,
       token,
       username: user.username,
       displayName: user.displayName,
@@ -74,31 +157,11 @@ export const loginAdmin = mutation({
 export const verifySession = query({
   args: { token: v.string() },
   handler: async (ctx, { token }) => {
-    if (!token) return null;
-    const session = await ctx.db
-      .query("adminSessions")
-      .withIndex("by_token", (q) => q.eq("token", token))
-      .first();
-
-    if (!session || session.expiresAt < Date.now()) {
+    try {
+      return await requireAdmin(ctx, token);
+    } catch {
       return null;
     }
-
-    const lastActive = session.lastActiveAt ?? session._creationTime;
-    if (Date.now() - lastActive > INACTIVITY_TIMEOUT_MS) {
-      return null;
-    }
-
-    const user = await ctx.db
-      .query("adminUsers")
-      .withIndex("by_username", (q) => q.eq("username", session.username))
-      .first();
-
-    if (!user) return null;
-    return {
-      username: user.username,
-      displayName: user.displayName,
-    };
   },
 });
 
@@ -145,31 +208,39 @@ export const changeAdminPassword = mutation({
   },
   handler: async (ctx, { token, currentPassword, newPassword }) => {
     if (newPassword.length < 6) {
-      throw new Error("New password must be at least 6 characters.");
+      return {
+        ok: false,
+        error: "New password must be at least 6 characters.",
+      };
     }
-    const session = await ctx.db
-      .query("adminSessions")
-      .withIndex("by_token", (q) => q.eq("token", token))
-      .first();
 
-    if (!session || session.expiresAt < Date.now()) {
-      throw new Error("Session expired. Please log in again.");
+    let admin: { username: string; displayName: string };
+    try {
+      admin = await requireAdmin(ctx, token);
+    } catch (err) {
+      return {
+        ok: false,
+        error:
+          err instanceof Error
+            ? err.message
+            : "Session expired. Please log in again.",
+      };
     }
 
     const user = await ctx.db
       .query("adminUsers")
-      .withIndex("by_username", (q) => q.eq("username", session.username))
+      .withIndex("by_username", (q) => q.eq("username", admin.username))
       .first();
     if (!user) {
-      throw new Error("Admin user not found.");
+      return { ok: false, error: "Admin user not found." };
     }
 
-    const currHash = await sha256Hex(currentPassword);
-    if (currHash !== user.passwordHash) {
+    const { valid } = await verifyPassword(currentPassword, user.passwordHash);
+    if (!valid) {
       return { ok: false, error: "Current password is incorrect." };
     }
 
-    const nextHash = await sha256Hex(newPassword);
+    const nextHash = await hashPasswordPbkdf2(newPassword);
     await ctx.db.patch(user._id, { passwordHash: nextHash });
     return { ok: true };
   },

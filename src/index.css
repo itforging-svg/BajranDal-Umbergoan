@@ -71,6 +71,12 @@
     background: transparent !important;
   }
 
+  select.form-input {
+    -webkit-appearance: none !important;
+    -moz-appearance: none !important;
+    appearance: none !important;
+  }
+
   /* Hide empty placeholders when printing */
   input::placeholder,
   textarea::placeholder {

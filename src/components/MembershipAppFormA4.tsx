@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useRef } from "react";
 import { PhotoField } from "./PhotoField";
 
 export interface MembershipAppFormData {
@@ -110,6 +110,8 @@ export const MembershipAppFormA4: React.FC<Props> = ({
     onChange({ ...data, birthDate: val, age: computedAge });
   };
 
+  const aadhaarRefs = useRef<Array<HTMLInputElement | null>>([]);
+
   const aadhaarDigits = data.aadhaarNumber
     .replace(/\D/g, "")
     .slice(0, 12)
@@ -120,7 +122,28 @@ export const MembershipAppFormA4: React.FC<Props> = ({
     const arr = data.aadhaarNumber.replace(/\D/g, "").slice(0, 12).split("");
     while (arr.length < 12) arr.push("");
     arr[index] = clean;
-    set("aadhaarNumber", arr.join("").trimEnd());
+    set("aadhaarNumber", arr.join(""));
+    if (clean && index < 11) {
+      aadhaarRefs.current[index + 1]?.focus();
+    }
+  };
+
+  const handleAadhaarKeyDown = (
+    index: number,
+    e: React.KeyboardEvent<HTMLInputElement>,
+  ) => {
+    if (e.key === "Backspace" && !aadhaarDigits[index]?.trim() && index > 0) {
+      aadhaarRefs.current[index - 1]?.focus();
+    }
+  };
+
+  const handleAadhaarPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    const pasted = e.clipboardData.getData("text").replace(/\D/g, "").slice(0, 12);
+    if (!pasted) return;
+    e.preventDefault();
+    set("aadhaarNumber", pasted);
+    const nextIdx = Math.min(11, pasted.length);
+    aadhaarRefs.current[nextIdx]?.focus();
   };
 
   return (
@@ -511,11 +534,16 @@ export const MembershipAppFormA4: React.FC<Props> = ({
                   {Array.from({ length: 12 }).map((_, idx) => (
                     <input
                       key={idx}
+                      ref={(el) => {
+                        aadhaarRefs.current[idx] = el;
+                      }}
                       type="text"
                       inputMode="numeric"
                       maxLength={1}
                       value={aadhaarDigits[idx] === " " ? "" : aadhaarDigits[idx]}
                       onChange={(e) => handleAadhaarDigit(idx, e.target.value)}
+                      onKeyDown={(e) => handleAadhaarKeyDown(idx, e)}
+                      onPaste={handleAadhaarPaste}
                       className={`h-5 w-4 border border-stone-500 text-center text-[10px] font-bold outline-none focus:bg-amber-50 ${
                         idx === 3 || idx === 7 ? "mr-1" : ""
                       }`}

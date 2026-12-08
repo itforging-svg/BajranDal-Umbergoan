@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Lock, LogIn, ShieldCheck, User } from "lucide-react";
+import { Lock, LogIn, User } from "lucide-react";
 import {
   convexApi,
   convexClient,
@@ -32,9 +32,23 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
         const res = (await convexClient.mutation(convexApi.auth.loginAdmin, {
           username,
           password,
-        })) as AdminSession;
-        localStorage.setItem("bd_admin_token", res.token);
-        onLoginSuccess(res);
+        })) as
+          | { ok: true; token: string; username: string; displayName: string }
+          | { ok: false; error: string };
+
+        if (!res.ok) {
+          setError(res.error || "Invalid username or password.");
+          return;
+        }
+
+        const session: AdminSession = {
+          token: res.token,
+          username: res.username,
+          displayName: res.displayName,
+        };
+        localStorage.setItem("bd_admin_token", session.token);
+        localStorage.setItem("bd_last_activity", String(Date.now()));
+        onLoginSuccess(session);
       } else {
         if (
           username.trim().toLowerCase() === "admin" &&
@@ -46,9 +60,10 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
             displayName: "Khand Admin",
           };
           localStorage.setItem("bd_admin_token", localSession.token);
+          localStorage.setItem("bd_last_activity", String(Date.now()));
           onLoginSuccess(localSession);
         } else {
-          throw new Error("Invalid username or password.");
+          setError("Invalid username or password.");
         }
       }
     } catch (err) {
@@ -73,7 +88,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
             बजरंग दल — कार्यालय लॉगिन
           </h2>
           <p className="text-xs text-orange-100">
-            Admin Login to View &amp; Edit Saved Form Records
+            Admin Login to View, Edit &amp; Print Saved Form Records
           </p>
         </div>
 
@@ -93,10 +108,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
               <input
                 type="text"
                 required
+                autoComplete="username"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 className="w-full rounded-lg border border-stone-300 py-2 pl-9 pr-3 text-sm outline-none focus:border-[#c81e1e] focus:ring-2 focus:ring-red-100"
-                placeholder="admin"
+                placeholder="Enter username"
               />
             </div>
           </div>
@@ -110,6 +126,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
               <input
                 type="password"
                 required
+                autoComplete="current-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 className="w-full rounded-lg border border-stone-300 py-2 pl-9 pr-3 text-sm outline-none focus:border-[#c81e1e] focus:ring-2 focus:ring-red-100"
@@ -126,19 +143,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
             <LogIn className="h-4 w-4" />
             <span>{loading ? "Signing in..." : "Login to Dashboard"}</span>
           </button>
-
-          <div className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-[11px] text-amber-900">
-            <div className="flex items-center gap-1.5 font-bold">
-              <ShieldCheck className="h-3.5 w-3.5 text-amber-700" />
-              <span>Default Admin Credentials (First Login)</span>
-            </div>
-            <div className="mt-0.5 text-amber-800">
-              Username: <code className="font-bold">admin</code> &bull; Password:{" "}
-              <code className="font-bold">Bajrang@2026</code>
-              <br />
-              You can change the password anytime inside the Dashboard.
-            </div>
-          </div>
         </form>
       </div>
     </div>

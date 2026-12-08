@@ -37,6 +37,21 @@ import { downloadElementAsA4Pdf } from "./lib/pdfExport";
 type ActiveView = "member-info" | "membership-app" | "dashboard";
 const INACTIVITY_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
 
+function isValidMobile(val: string): boolean {
+  return val.replace(/\D/g, "").length >= 10;
+}
+
+function isValidEmail(val: string): boolean {
+  if (!val.trim()) return true;
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val.trim());
+}
+
+function isValidAadhaar(val: string): boolean {
+  const digits = val.replace(/\D/g, "");
+  if (!digits) return true;
+  return digits.length === 12;
+}
+
 export function App() {
   const [activeView, setActiveView] = useState<ActiveView>("member-info");
   const [memberInfo, setMemberInfo] = useState<MemberInfoFormData>(
@@ -46,9 +61,13 @@ export function App() {
     INITIAL_MEMBERSHIP_APP_DATA,
   );
 
-  // Saved/Edit record IDs
+  // Saved/Edit record IDs (when Admin is editing or just submitted)
   const [editingForm1Id, setEditingForm1Id] = useState<string | null>(null);
   const [editingForm2Id, setEditingForm2Id] = useState<string | null>(null);
+
+  // Non-admin submission confirmation flags
+  const [submittedForm1, setSubmittedForm1] = useState(false);
+  const [submittedForm2, setSubmittedForm2] = useState(false);
 
   // Admin auth session
   const [session, setSession] = useState<AdminSession | null>(null);
@@ -197,10 +216,23 @@ export function App() {
     setSaving(true);
     try {
       if (activeView === "member-info") {
-        if (!memberInfo.name.trim() || !memberInfo.mobile1.trim()) {
+        if (!memberInfo.name.trim() || !isValidMobile(memberInfo.mobile1)) {
           showStatus(
             "error",
-            "कृपया नाम और मोबाइल नंबर दर्ज करें / Please fill Name and Mobile No. before submitting.",
+            "कृपया पूरा नाम और सही 10-अंकीय मोबाइल नंबर दर्ज करें / Please enter Name and valid 10-digit Mobile No.",
+          );
+          setSaving(false);
+          return;
+        }
+        if (!isValidEmail(memberInfo.email)) {
+          showStatus("error", "कृपया सही ईमेल आईडी दर्ज करें / Invalid Email ID.");
+          setSaving(false);
+          return;
+        }
+        if (!isValidAadhaar(memberInfo.aadhaarNo)) {
+          showStatus(
+            "error",
+            "आधार नंबर 12 अंकों का होना चाहिए / Aadhaar Number must be 12 digits.",
           );
           setSaving(false);
           return;
@@ -212,10 +244,11 @@ export function App() {
           );
           const { photoDataUrl, ...rest } = memberInfo;
 
-          if (editingForm1Id) {
+          if (editingForm1Id && session) {
             await convexClient.mutation(
               convexApi.submissions.updateMemberInfoForm,
               {
+                token: session.token,
                 id: editingForm1Id,
                 ...rest,
                 photoStorageId,
@@ -231,7 +264,11 @@ export function App() {
                 photoStorageId,
               },
             );
-            setEditingForm1Id(newId as string);
+            if (session) {
+              setEditingForm1Id(newId as string);
+            } else {
+              setSubmittedForm1(true);
+            }
             showStatus("success", "Form 1 submitted successfully!");
           }
         } else {
@@ -248,17 +285,34 @@ export function App() {
             "bd_member_info_forms",
             JSON.stringify(existing.slice(0, 20)),
           );
-          setEditingForm1Id(localId);
+          if (session) {
+            setEditingForm1Id(localId);
+          } else {
+            setSubmittedForm1(true);
+          }
           showStatus("success", "Form 1 submitted successfully!");
         }
       } else {
         if (
           !membershipApp.fullName.trim() ||
-          !membershipApp.mobileNumber.trim()
+          !isValidMobile(membershipApp.mobileNumber)
         ) {
           showStatus(
             "error",
-            "कृपया पूरा नाम और मोबाइल नंबर दर्ज करें / Please fill Full Name and Mobile Number before submitting.",
+            "कृपया पूरा नाम और सही 10-अंकीय मोबाइल नंबर दर्ज करें / Please enter Full Name and valid 10-digit Mobile Number.",
+          );
+          setSaving(false);
+          return;
+        }
+        if (!isValidEmail(membershipApp.email)) {
+          showStatus("error", "कृपया सही ईमेल आईडी दर्ज करें / Invalid Email ID.");
+          setSaving(false);
+          return;
+        }
+        if (!isValidAadhaar(membershipApp.aadhaarNumber)) {
+          showStatus(
+            "error",
+            "आधार नंबर 12 अंकों का होना चाहिए / Aadhaar Number must be 12 digits.",
           );
           setSaving(false);
           return;
@@ -285,10 +339,11 @@ export function App() {
             ...rest
           } = membershipApp;
 
-          if (editingForm2Id) {
+          if (editingForm2Id && session) {
             await convexClient.mutation(
               convexApi.submissions.updateMembershipApplication,
               {
+                token: session.token,
                 id: editingForm2Id,
                 ...rest,
                 photoStorageId,
@@ -313,7 +368,11 @@ export function App() {
                 otherIdStorageId,
               },
             );
-            setEditingForm2Id(newId as string);
+            if (session) {
+              setEditingForm2Id(newId as string);
+            } else {
+              setSubmittedForm2(true);
+            }
             showStatus("success", "Form 2 submitted successfully!");
           }
         } else {
@@ -330,7 +389,11 @@ export function App() {
             "bd_membership_apps",
             JSON.stringify(existing.slice(0, 20)),
           );
-          setEditingForm2Id(localId);
+          if (session) {
+            setEditingForm2Id(localId);
+          } else {
+            setSubmittedForm2(true);
+          }
           showStatus("success", "Form 2 submitted successfully!");
         }
       }
@@ -386,9 +449,11 @@ export function App() {
     if (activeView === "member-info") {
       setMemberInfo(INITIAL_MEMBER_INFO_DATA);
       setEditingForm1Id(null);
+      setSubmittedForm1(false);
     } else if (activeView === "membership-app") {
       setMembershipApp(INITIAL_MEMBERSHIP_APP_DATA);
       setEditingForm2Id(null);
+      setSubmittedForm2(false);
     }
     showStatus("info", "Form cleared (New Entry mode).");
   };
@@ -429,6 +494,7 @@ export function App() {
       otherInfo: rec.otherInfo,
     });
     setEditingForm1Id(rec._id);
+    setSubmittedForm1(false);
     setActiveView("member-info");
     showStatus("info", `Editing Form 1: ${rec.name}`);
   };
@@ -470,6 +536,7 @@ export function App() {
       remarks: rec.remarks,
     });
     setEditingForm2Id(rec._id);
+    setSubmittedForm2(false);
     setActiveView("membership-app");
     showStatus("info", `Editing Form 2: ${rec.fullName}`);
   };
@@ -487,8 +554,14 @@ export function App() {
   };
 
   const isEditingCurrent =
-    (activeView === "member-info" && editingForm1Id !== null) ||
-    (activeView === "membership-app" && editingForm2Id !== null);
+    Boolean(session) &&
+    ((activeView === "member-info" && editingForm1Id !== null) ||
+      (activeView === "membership-app" && editingForm2Id !== null));
+
+  const isPublicSubmitted =
+    !session &&
+    ((activeView === "member-info" && submittedForm1) ||
+      (activeView === "membership-app" && submittedForm2));
 
   return (
     <div className="min-h-screen bg-stone-200 pb-10">
@@ -557,8 +630,8 @@ export function App() {
               <button
                 type="button"
                 onClick={handleSubmitOrUpdate}
-                disabled={saving}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                disabled={saving || isPublicSubmitted}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
               >
                 {isEditingCurrent ? (
                   <Save className="h-3.5 w-3.5" />
@@ -570,7 +643,9 @@ export function App() {
                     ? "Submitting..."
                     : isEditingCurrent
                       ? "Update Record"
-                      : "Submit Form"}
+                      : isPublicSubmitted
+                        ? "Submitted"
+                        : "Submit Form"}
                 </span>
               </button>
 
@@ -622,11 +697,11 @@ export function App() {
           )}
         </div>
 
-        {/* Edit Mode Banner */}
-        {isEditingCurrent && (
+        {/* Edit / Submitted Banner */}
+        {(isEditingCurrent || isPublicSubmitted) && (
           <div className="flex items-center justify-center gap-3 border-t border-amber-200 bg-amber-50 px-4 py-1 text-xs font-semibold text-amber-900">
             <span>
-              {session
+              {isEditingCurrent
                 ? "Submitted Record Loaded — You can Update, Download A4 PDF, or Print A4."
                 : "Form Submitted — Thank you! Admin can view, download PDF, and print from Dashboard."}
             </span>

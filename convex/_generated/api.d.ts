@@ -10,6 +10,7 @@
 
 import type * as auth from "../auth.js";
 import type * as files from "../files.js";
+import type * as lib_session from "../lib/session.js";
 import type * as submissions from "../submissions.js";
 
 import type {
@@ -21,6 +22,7 @@ import type {
 declare const fullApi: ApiFromModules<{
   auth: typeof auth;
   files: typeof files;
+  "lib/session": typeof lib_session;
   submissions: typeof submissions;
 }>;
 

@@ -11,6 +11,32 @@ interface PhotoFieldProps {
   compact?: boolean;
 }
 
+const MAX_IMAGE_DIM = 1000;
+
+function compressCanvasToJpeg(
+  source: HTMLVideoElement | HTMLImageElement,
+  width: number,
+  height: number,
+  mirrorX = false,
+): string {
+  const scale = Math.min(1, MAX_IMAGE_DIM / Math.max(width, height));
+  const targetW = Math.max(1, Math.round(width * scale));
+  const targetH = Math.max(1, Math.round(height * scale));
+
+  const canvas = document.createElement("canvas");
+  canvas.width = targetW;
+  canvas.height = targetH;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return "";
+
+  if (mirrorX) {
+    ctx.translate(targetW, 0);
+    ctx.scale(-1, 1);
+  }
+  ctx.drawImage(source, 0, 0, targetW, targetH);
+  return canvas.toDataURL("image/jpeg", 0.85);
+}
+
 export const PhotoField: React.FC<PhotoFieldProps> = ({
   value,
   onChange,
@@ -100,20 +126,15 @@ export const PhotoField: React.FC<PhotoFieldProps> = ({
     const video = videoRef.current;
     if (!video || !video.videoWidth || !video.videoHeight) return;
 
-    const canvas = document.createElement("canvas");
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-
-    if (facingMode === "user") {
-      ctx.translate(canvas.width, 0);
-      ctx.scale(-1, 1);
+    const dataUrl = compressCanvasToJpeg(
+      video,
+      video.videoWidth,
+      video.videoHeight,
+      facingMode === "user",
+    );
+    if (dataUrl) {
+      onChange(dataUrl);
     }
-    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-
-    const dataUrl = canvas.toDataURL("image/jpeg", 0.9);
-    onChange(dataUrl);
     setCameraOpen(false);
   };
 
@@ -122,9 +143,14 @@ export const PhotoField: React.FC<PhotoFieldProps> = ({
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
-      if (typeof reader.result === "string") {
-        onChange(reader.result);
-      }
+      if (typeof reader.result !== "string") return;
+      const img = new Image();
+      img.onload = () => {
+        const compressed = compressCanvasToJpeg(img, img.width, img.height);
+        onChange(compressed || (reader.result as string));
+      };
+      img.onerror = () => onChange(reader.result as string);
+      img.src = reader.result;
     };
     reader.readAsDataURL(file);
     e.target.value = "";
@@ -140,6 +166,7 @@ export const PhotoField: React.FC<PhotoFieldProps> = ({
             <img
               src={value}
               alt={labelEn}
+              crossOrigin={value.startsWith("http") ? "anonymous" : undefined}
               className="h-full w-full object-cover"
             />
             <div

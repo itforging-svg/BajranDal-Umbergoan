@@ -124,11 +124,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
     try {
       if (isConvexConfigured && convexClient) {
         const [f1, f2] = await Promise.all([
-          convexClient.query(convexApi.submissions.listMemberInfoForms, {}),
-          convexClient.query(
-            convexApi.submissions.listMembershipApplications,
-            {},
-          ),
+          convexClient.query(convexApi.submissions.listMemberInfoForms, {
+            token: session.token,
+          }),
+          convexClient.query(convexApi.submissions.listMembershipApplications, {
+            token: session.token,
+          }),
         ]);
         setForm1List(f1 as SavedMemberInfoRecord[]);
         setForm2List(f2 as SavedMembershipAppRecord[]);
@@ -143,13 +144,19 @@ export const Dashboard: React.FC<DashboardProps> = ({
         setForm2List(local2);
       }
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to load records.",
-      );
+      const msg = err instanceof Error ? err.message : "Failed to load records.";
+      if (
+        msg.toLowerCase().includes("session expired") ||
+        msg.toLowerCase().includes("unauthorized")
+      ) {
+        onLogout();
+        return;
+      }
+      setError(msg);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [session.token, onLogout]);
 
   useEffect(() => {
     loadRecords();
@@ -161,7 +168,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
       if (isConvexConfigured && convexClient) {
         await convexClient.mutation(
           convexApi.submissions.deleteMemberInfoForm,
-          { id },
+          { token: session.token, id },
         );
       }
       setForm1List((prev) => prev.filter((r) => r._id !== id));
@@ -176,7 +183,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
       if (isConvexConfigured && convexClient) {
         await convexClient.mutation(
           convexApi.submissions.deleteMembershipApplication,
-          { id },
+          { token: session.token, id },
         );
       }
       setForm2List((prev) => prev.filter((r) => r._id !== id));
