@@ -8,6 +8,7 @@ import {
   Printer,
   RotateCcw,
   Save,
+  Sparkles,
   X,
 } from "lucide-react";
 import {
@@ -301,6 +302,80 @@ export function App() {
     showStatus("info", "Form cleared (New Entry mode).");
   };
 
+  const handleFillMock = () => {
+    if (activeView === "member-info") {
+      setMemberInfo({
+        ...INITIAL_MEMBER_INFO_DATA,
+        name: "राजेश भाई पटेल",
+        currentAddressLine1: "12, शिव शक्ति सोसायटी, स्टेशन रोड",
+        currentAddressLine2: "हनुमान मंदिर के पास",
+        currentCity: "उमरगांव",
+        currentDistrict: "वलसाड",
+        currentState: "गुजरात",
+        currentPincode: "396170",
+        permanentCity: "उमरगांव",
+        permanentDistrict: "वलसाड",
+        permanentState: "गुजरात",
+        permanentPincode: "396170",
+        mobile1: "9876543210",
+        mobile2: "9825012345",
+        email: "rajesh.patel@example.com",
+        birthDate: "1996-05-14",
+        age: "30",
+        gender: "पुरुष / Male",
+        bloodGroup: "B+",
+        maritalStatus: "विवाहित / Married",
+        religion: "हिन्दू",
+        aadhaarNo: "4512 8934 6721",
+        qualification: "B.Com (स्नातक)",
+        profession: "व्यापार / Business",
+        workAddress: "प्रमुख मार्केट, जी.आई.डी.सी. रोड, उमरगांव",
+        vhpTenure: "4 वर्ष",
+        vhpPosition: "प्रखंड सह-संयोजक",
+        vhpArea: "उमरगांव प्रखंड, वलसाड जिला",
+        vhpTraining: "प्रारंभिक वर्ग पूर्ण",
+        reference: "महेश भाई सोलंकी",
+        otherInfo: "रक्तदान एवं गौ-रक्षा सेवा कार्य में सक्रिय।",
+      });
+      showStatus("info", "Mock data filled in Form 1.");
+    } else if (activeView === "membership-app") {
+      setMembershipApp({
+        ...INITIAL_MEMBERSHIP_APP_DATA,
+        applicationId: "BD-2026-0101",
+        applicationDate: "2026-12-08",
+        membershipType: "सक्रिय सदस्य / Active",
+        fullName: "अमित कुमार शर्मा",
+        birthDate: "1999-08-22",
+        age: "27",
+        gender: "Male",
+        bloodGroup: "O+",
+        maritalStatus: "Unmarried",
+        religion: "हिन्दू / Hindu",
+        language: "हिंदी / गुजराती",
+        mobileNumber: "9898123456",
+        whatsappNumber: "9898123456",
+        email: "amit.sharma@example.com",
+        currentAddress:
+          "45, गोकुल नगर, संजान रोड, उमरगांव, जिला वलसाड, गुजरात - 396170",
+        permanentAddress:
+          "45, गोकुल नगर, संजान रोड, उमरगांव, जिला वलसाड, गुजरात - 396170",
+        qualification: "B.Tech / स्नातक",
+        profession: "इंजीनियर / Private Job",
+        designationWorkPlace: "Production Supervisor, GIDC Umargaon",
+        officeAddress: "Plot 214, GIDC Phase 2, Umargaon",
+        aadhaarNumber: "548712369845",
+        referenceName: "सुरेश भाई देसाई",
+        referenceMobile: "9825112233",
+        declarationDate: "2026-12-08",
+        membershipStatus: "Approved",
+        membershipId: "BD-UMG-2026-001",
+        verifiedBy: "प्रखंड संयोजक",
+        remarks: "सक्रिय कार्यकर्ता एवं नियमित संपर्क।",
+      });
+      showStatus("info", "Mock data filled in Form 2.");
+    }
+  };
+
   const handleEditForm1 = (rec: SavedMemberInfoRecord) => {
     setMemberInfo({
       districtUnit: rec.districtUnit,
@@ -499,6 +574,16 @@ export function App() {
               >
                 <Printer className="h-3.5 w-3.5" />
                 <span>Print A4</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleFillMock}
+                title="Fill Mock Data"
+                className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs font-bold text-amber-800 hover:bg-amber-100 cursor-pointer"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>Fill Mock</span>
               </button>
 
               <button
