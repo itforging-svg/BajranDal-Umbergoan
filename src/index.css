@@ -1,0 +1,79 @@
+@import "tailwindcss";
+
+@layer base {
+  body {
+    font-family: "Noto Sans Devanagari", "Inter", system-ui, -apple-system, sans-serif;
+  }
+}
+
+/* Exact A4 sheet dimensions (210mm x 297mm) */
+.a4-sheet {
+  width: 210mm;
+  min-height: 297mm;
+  height: 297mm;
+  background: #ffffff;
+  box-sizing: border-box;
+  position: relative;
+  overflow: hidden;
+}
+
+/* Clean inputs inside printable A4 forms */
+.form-input {
+  background: transparent;
+  border: none;
+  outline: none;
+  width: 100%;
+  font-family: inherit;
+  color: #111827;
+}
+
+.form-input:focus {
+  background: rgba(254, 243, 199, 0.35);
+}
+
+/* Print / PDF mode */
+@page {
+  size: A4 portrait;
+  margin: 0;
+}
+
+@media print {
+  html,
+  body {
+    width: 210mm;
+    height: 297mm;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .a4-wrapper {
+    transform: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    box-shadow: none !important;
+  }
+
+  .a4-sheet {
+    box-shadow: none !important;
+    margin: 0 !important;
+    page-break-after: avoid;
+    break-inside: avoid;
+  }
+
+  .form-input:focus {
+    background: transparent !important;
+  }
+
+  /* Hide empty placeholders when printing */
+  input::placeholder,
+  textarea::placeholder {
+    color: transparent !important;
+  }
+}
