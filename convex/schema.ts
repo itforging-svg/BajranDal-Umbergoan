@@ -14,6 +14,7 @@ export default defineSchema({
     token: v.string(),
     username: v.string(),
     expiresAt: v.number(),
+    lastActiveAt: v.optional(v.number()),
   }).index("by_token", ["token"]),
 
   // Form 1: सदस्य - कार्यकर्ता परिचय प्रपत्र / Member Information Form (VHP / Bajrang Dal)

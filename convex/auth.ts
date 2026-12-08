@@ -17,6 +17,8 @@ function randomToken(): string {
     .join("");
 }
 
+const INACTIVITY_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
+
 export const loginAdmin = mutation({
   args: {
     username: v.string(),
@@ -51,12 +53,14 @@ export const loginAdmin = mutation({
       throw new Error("Invalid username or password.");
     }
 
+    const now = Date.now();
     const token = randomToken();
-    const expiresAt = Date.now() + 7 * 24 * 60 * 60 * 1000;
+    const expiresAt = now + 7 * 24 * 60 * 60 * 1000;
     await ctx.db.insert("adminSessions", {
       token,
       username: user.username,
       expiresAt,
+      lastActiveAt: now,
     });
 
     return {
@@ -80,6 +84,11 @@ export const verifySession = query({
       return null;
     }
 
+    const lastActive = session.lastActiveAt ?? session._creationTime;
+    if (Date.now() - lastActive > INACTIVITY_TIMEOUT_MS) {
+      return null;
+    }
+
     const user = await ctx.db
       .query("adminUsers")
       .withIndex("by_username", (q) => q.eq("username", session.username))
@@ -90,6 +99,28 @@ export const verifySession = query({
       username: user.username,
       displayName: user.displayName,
     };
+  },
+});
+
+export const touchSession = mutation({
+  args: { token: v.string() },
+  handler: async (ctx, { token }) => {
+    if (!token) return { ok: false };
+    const session = await ctx.db
+      .query("adminSessions")
+      .withIndex("by_token", (q) => q.eq("token", token))
+      .first();
+
+    if (!session) return { ok: false };
+    const now = Date.now();
+    const lastActive = session.lastActiveAt ?? session._creationTime;
+    if (session.expiresAt < now || now - lastActive > INACTIVITY_TIMEOUT_MS) {
+      await ctx.db.delete(session._id);
+      return { ok: false };
+    }
+
+    await ctx.db.patch(session._id, { lastActiveAt: now });
+    return { ok: true };
   },
 });
 

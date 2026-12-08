@@ -35,6 +35,7 @@ import {
 import { downloadElementAsA4Pdf } from "./lib/pdfExport";
 
 type ActiveView = "member-info" | "membership-app" | "dashboard";
+const INACTIVITY_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
 
 export function App() {
   const [activeView, setActiveView] = useState<ActiveView>("member-info");
@@ -67,11 +68,22 @@ export function App() {
     const token = localStorage.getItem("bd_admin_token");
     if (!token) return;
 
+    const lastActiveRaw = localStorage.getItem("bd_last_activity");
+    if (
+      lastActiveRaw &&
+      Date.now() - Number(lastActiveRaw) > INACTIVITY_TIMEOUT_MS
+    ) {
+      localStorage.removeItem("bd_admin_token");
+      localStorage.removeItem("bd_last_activity");
+      return;
+    }
+
     if (isConvexConfigured && convexClient) {
       convexClient
         .query(convexApi.auth.verifySession, { token })
         .then((res) => {
           if (res) {
+            localStorage.setItem("bd_last_activity", String(Date.now()));
             setSession({
               token,
               username: res.username,
@@ -79,12 +91,15 @@ export function App() {
             });
           } else {
             localStorage.removeItem("bd_admin_token");
+            localStorage.removeItem("bd_last_activity");
           }
         })
         .catch(() => {
           localStorage.removeItem("bd_admin_token");
+          localStorage.removeItem("bd_last_activity");
         });
     } else if (token === "local-admin-session") {
+      localStorage.setItem("bd_last_activity", String(Date.now()));
       setSession({
         token,
         username: "admin",
@@ -92,6 +107,67 @@ export function App() {
       });
     }
   }, []);
+
+  // Auto-logout after 5 minutes of inactivity
+  useEffect(() => {
+    if (!session) return;
+
+    let lastActivity = Date.now();
+    let lastServerTouch = Date.now();
+    localStorage.setItem("bd_last_activity", String(lastActivity));
+
+    const recordActivity = () => {
+      const now = Date.now();
+      lastActivity = now;
+      localStorage.setItem("bd_last_activity", String(now));
+
+      if (
+        now - lastServerTouch > 60_000 &&
+        isConvexConfigured &&
+        convexClient
+      ) {
+        lastServerTouch = now;
+        convexClient
+          .mutation(convexApi.auth.touchSession, { token: session.token })
+          .catch(() => {});
+      }
+    };
+
+    const events = [
+      "mousemove",
+      "mousedown",
+      "keydown",
+      "touchstart",
+      "scroll",
+      "click",
+    ] as const;
+    events.forEach((evt) =>
+      window.addEventListener(evt, recordActivity, { passive: true }),
+    );
+
+    const interval = window.setInterval(() => {
+      if (Date.now() - lastActivity >= INACTIVITY_TIMEOUT_MS) {
+        const token = session.token;
+        localStorage.removeItem("bd_admin_token");
+        localStorage.removeItem("bd_last_activity");
+        setSession(null);
+        if (token && isConvexConfigured && convexClient) {
+          convexClient
+            .mutation(convexApi.auth.logoutAdmin, { token })
+            .catch(() => {});
+        }
+        showStatus(
+          "info",
+          "Auto-logged out after 5 minutes of inactivity. Please log in again.",
+        );
+      }
+    }, 10_000);
+
+    return () => {
+      events.forEach((evt) => window.removeEventListener(evt, recordActivity));
+      window.clearInterval(interval);
+    };
+  }, [session]);
 
   // Scale A4 sheet to fit mobile screens without breaking 210mm x 297mm PDF/print
   useEffect(() => {
@@ -401,6 +477,7 @@ export function App() {
   const handleLogout = async () => {
     const token = session?.token;
     localStorage.removeItem("bd_admin_token");
+    localStorage.removeItem("bd_last_activity");
     setSession(null);
     if (token && isConvexConfigured && convexClient) {
       await convexClient
