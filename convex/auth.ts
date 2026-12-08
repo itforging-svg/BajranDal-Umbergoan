@@ -135,7 +135,7 @@ export const changeAdminPassword = mutation({
 
     const currHash = await sha256Hex(currentPassword);
     if (currHash !== user.passwordHash) {
-      throw new Error("Current password is incorrect.");
+      return { ok: false, error: "Current password is incorrect." };
     }
 
     const nextHash = await sha256Hex(newPassword);

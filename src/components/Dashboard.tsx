@@ -190,11 +190,20 @@ export const Dashboard: React.FC<DashboardProps> = ({
     setPwMsg(null);
     if (!convexClient) return;
     try {
-      await convexClient.mutation(convexApi.auth.changeAdminPassword, {
-        token: session.token,
-        currentPassword: currPw,
-        newPassword: newPw,
-      });
+      const res = (await convexClient.mutation(
+        convexApi.auth.changeAdminPassword,
+        {
+          token: session.token,
+          currentPassword: currPw,
+          newPassword: newPw,
+        },
+      )) as { ok: boolean; error?: string };
+
+      if (!res.ok) {
+        setPwMsg(res.error || "Current password is incorrect.");
+        return;
+      }
+
       setPwMsg("Password updated successfully!");
       setCurrPw("");
       setNewPw("");
