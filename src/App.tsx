@@ -1,14 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import {
   CheckCircle2,
-  Database,
   Download,
   FileText,
   LayoutDashboard,
   Printer,
   RotateCcw,
   Save,
-  Sparkles,
+  Send,
   X,
 } from "lucide-react";
 import {
@@ -46,7 +45,7 @@ export function App() {
     INITIAL_MEMBERSHIP_APP_DATA,
   );
 
-  // Edit mode tracking
+  // Saved/Edit record IDs
   const [editingForm1Id, setEditingForm1Id] = useState<string | null>(null);
   const [editingForm2Id, setEditingForm2Id] = useState<string | null>(null);
 
@@ -117,15 +116,15 @@ export function App() {
     }, 5000);
   };
 
-  const handleSave = async () => {
+  const handleSubmitOrUpdate = async () => {
     if (activeView === "dashboard") return;
     setSaving(true);
     try {
       if (activeView === "member-info") {
-        if (!memberInfo.name.trim()) {
+        if (!memberInfo.name.trim() || !memberInfo.mobile1.trim()) {
           showStatus(
             "error",
-            "कृपया नाम दर्ज करें / Please enter Name before saving.",
+            "कृपया नाम और मोबाइल नंबर दर्ज करें / Please fill Name and Mobile No. before submitting.",
           );
           setSaving(false);
           return;
@@ -147,7 +146,7 @@ export function App() {
                 clearPhoto: photoDataUrl === null,
               },
             );
-            showStatus("success", "Form 1 record updated in Convex DB!");
+            showStatus("success", "Form 1 record updated successfully!");
           } else {
             const newId = await convexClient.mutation(
               convexApi.submissions.saveMemberInfoForm,
@@ -157,31 +156,33 @@ export function App() {
               },
             );
             setEditingForm1Id(newId as string);
-            showStatus("success", "Form 1 saved to Convex DB!");
+            showStatus("success", "Form 1 submitted successfully!");
           }
         } else {
           const existing = JSON.parse(
             localStorage.getItem("bd_member_info_forms") || "[]",
           );
+          const localId = `local-${Date.now()}`;
           existing.unshift({
             ...memberInfo,
-            _id: `local-${Date.now()}`,
+            _id: localId,
             createdAt: Date.now(),
           });
           localStorage.setItem(
             "bd_member_info_forms",
             JSON.stringify(existing.slice(0, 20)),
           );
-          showStatus(
-            "info",
-            "Saved locally. Set VITE_CONVEX_URL to sync to Convex DB.",
-          );
+          setEditingForm1Id(localId);
+          showStatus("success", "Form 1 submitted successfully!");
         }
       } else {
-        if (!membershipApp.fullName.trim()) {
+        if (
+          !membershipApp.fullName.trim() ||
+          !membershipApp.mobileNumber.trim()
+        ) {
           showStatus(
             "error",
-            "कृपया पूरा नाम दर्ज करें / Please enter Full Name before saving.",
+            "कृपया पूरा नाम और मोबाइल नंबर दर्ज करें / Please fill Full Name and Mobile Number before submitting.",
           );
           setSaving(false);
           return;
@@ -224,7 +225,7 @@ export function App() {
                 clearOtherId: otherIdDataUrl === null,
               },
             );
-            showStatus("success", "Form 2 record updated in Convex DB!");
+            showStatus("success", "Form 2 record updated successfully!");
           } else {
             const newId = await convexClient.mutation(
               convexApi.submissions.saveMembershipApplication,
@@ -237,39 +238,48 @@ export function App() {
               },
             );
             setEditingForm2Id(newId as string);
-            showStatus("success", "Form 2 saved to Convex DB!");
+            showStatus("success", "Form 2 submitted successfully!");
           }
         } else {
           const existing = JSON.parse(
             localStorage.getItem("bd_membership_apps") || "[]",
           );
+          const localId = `local-${Date.now()}`;
           existing.unshift({
             ...membershipApp,
-            _id: `local-${Date.now()}`,
+            _id: localId,
             createdAt: Date.now(),
           });
           localStorage.setItem(
             "bd_membership_apps",
             JSON.stringify(existing.slice(0, 20)),
           );
-          showStatus(
-            "info",
-            "Saved locally. Set VITE_CONVEX_URL to sync to Convex DB.",
-          );
+          setEditingForm2Id(localId);
+          showStatus("success", "Form 2 submitted successfully!");
         }
       }
     } catch (err) {
       showStatus(
         "error",
-        err instanceof Error ? err.message : "Failed to save form.",
+        err instanceof Error ? err.message : "Failed to submit form.",
       );
     } finally {
       setSaving(false);
     }
   };
 
+  const isCurrentFormSubmitted =
+    (activeView === "member-info" &&
+      editingForm1Id !== null &&
+      memberInfo.name.trim().length > 0) ||
+    (activeView === "membership-app" &&
+      editingForm2Id !== null &&
+      membershipApp.fullName.trim().length > 0);
+
+  const canAdminExport = Boolean(session && isCurrentFormSubmitted);
+
   const handleDownloadPdf = async () => {
-    if (!sheetRef.current) return;
+    if (!sheetRef.current || !canAdminExport) return;
     setExporting(true);
     try {
       const personName =
@@ -291,6 +301,11 @@ export function App() {
     }
   };
 
+  const handlePrint = () => {
+    if (!canAdminExport) return;
+    window.print();
+  };
+
   const handleReset = () => {
     if (activeView === "member-info") {
       setMemberInfo(INITIAL_MEMBER_INFO_DATA);
@@ -300,80 +315,6 @@ export function App() {
       setEditingForm2Id(null);
     }
     showStatus("info", "Form cleared (New Entry mode).");
-  };
-
-  const handleFillMock = () => {
-    if (activeView === "member-info") {
-      setMemberInfo({
-        ...INITIAL_MEMBER_INFO_DATA,
-        name: "राजेश भाई पटेल",
-        currentAddressLine1: "12, शिव शक्ति सोसायटी, स्टेशन रोड",
-        currentAddressLine2: "हनुमान मंदिर के पास",
-        currentCity: "उमरगांव",
-        currentDistrict: "वलसाड",
-        currentState: "गुजरात",
-        currentPincode: "396170",
-        permanentCity: "उमरगांव",
-        permanentDistrict: "वलसाड",
-        permanentState: "गुजरात",
-        permanentPincode: "396170",
-        mobile1: "9876543210",
-        mobile2: "9825012345",
-        email: "rajesh.patel@example.com",
-        birthDate: "1996-05-14",
-        age: "30",
-        gender: "पुरुष / Male",
-        bloodGroup: "B+",
-        maritalStatus: "विवाहित / Married",
-        religion: "हिन्दू",
-        aadhaarNo: "4512 8934 6721",
-        qualification: "B.Com (स्नातक)",
-        profession: "व्यापार / Business",
-        workAddress: "प्रमुख मार्केट, जी.आई.डी.सी. रोड, उमरगांव",
-        vhpTenure: "4 वर्ष",
-        vhpPosition: "प्रखंड सह-संयोजक",
-        vhpArea: "उमरगांव प्रखंड, वलसाड जिला",
-        vhpTraining: "प्रारंभिक वर्ग पूर्ण",
-        reference: "महेश भाई सोलंकी",
-        otherInfo: "रक्तदान एवं गौ-रक्षा सेवा कार्य में सक्रिय।",
-      });
-      showStatus("info", "Mock data filled in Form 1.");
-    } else if (activeView === "membership-app") {
-      setMembershipApp({
-        ...INITIAL_MEMBERSHIP_APP_DATA,
-        applicationId: "BD-2026-0101",
-        applicationDate: "2026-12-08",
-        membershipType: "सक्रिय सदस्य / Active",
-        fullName: "अमित कुमार शर्मा",
-        birthDate: "1999-08-22",
-        age: "27",
-        gender: "Male",
-        bloodGroup: "O+",
-        maritalStatus: "Unmarried",
-        religion: "हिन्दू / Hindu",
-        language: "हिंदी / गुजराती",
-        mobileNumber: "9898123456",
-        whatsappNumber: "9898123456",
-        email: "amit.sharma@example.com",
-        currentAddress:
-          "45, गोकुल नगर, संजान रोड, उमरगांव, जिला वलसाड, गुजरात - 396170",
-        permanentAddress:
-          "45, गोकुल नगर, संजान रोड, उमरगांव, जिला वलसाड, गुजरात - 396170",
-        qualification: "B.Tech / स्नातक",
-        profession: "इंजीनियर / Private Job",
-        designationWorkPlace: "Production Supervisor, GIDC Umargaon",
-        officeAddress: "Plot 214, GIDC Phase 2, Umargaon",
-        aadhaarNumber: "548712369845",
-        referenceName: "सुरेश भाई देसाई",
-        referenceMobile: "9825112233",
-        declarationDate: "2026-12-08",
-        membershipStatus: "Approved",
-        membershipId: "BD-UMG-2026-001",
-        verifiedBy: "प्रखंड संयोजक",
-        remarks: "सक्रिय कार्यकर्ता एवं नियमित संपर्क।",
-      });
-      showStatus("info", "Mock data filled in Form 2.");
-    }
   };
 
   const handleEditForm1 = (rec: SavedMemberInfoRecord) => {
@@ -487,14 +428,9 @@ export function App() {
               <h1 className="text-sm font-extrabold text-stone-900 leading-tight">
                 बजरंग दल — A4 प्रपत्र पोर्टल
               </h1>
-              <div className="flex items-center gap-1.5 text-[11px] text-stone-500">
-                <Database className="h-3 w-3" />
-                <span>
-                  {isConvexConfigured
-                    ? "Convex DB Connected"
-                    : "Local Mode (Connect Convex via .env.local)"}
-                </span>
-              </div>
+              <p className="text-[11px] text-stone-500">
+                सेवा &bull; सुरक्षा &bull; संस्कार
+              </p>
             </div>
           </div>
 
@@ -543,48 +479,59 @@ export function App() {
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={handleSave}
+                onClick={handleSubmitOrUpdate}
                 disabled={saving}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
               >
-                <Save className="h-3.5 w-3.5" />
+                {isEditingCurrent ? (
+                  <Save className="h-3.5 w-3.5" />
+                ) : (
+                  <Send className="h-3.5 w-3.5" />
+                )}
                 <span>
                   {saving
-                    ? "Saving..."
+                    ? "Submitting..."
                     : isEditingCurrent
                       ? "Update Record"
-                      : "Save to DB"}
+                      : "Submit Form"}
                 </span>
               </button>
 
-              <button
-                type="button"
-                onClick={handleDownloadPdf}
-                disabled={exporting}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-orange-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-orange-700 disabled:opacity-50 cursor-pointer"
-              >
-                <Download className="h-3.5 w-3.5" />
-                <span>{exporting ? "Generating..." : "Download A4 PDF"}</span>
-              </button>
+              {session && (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleDownloadPdf}
+                    disabled={exporting || !canAdminExport}
+                    title={
+                      canAdminExport
+                        ? "Download A4 PDF"
+                        : "Submit the form first to download A4 PDF"
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-orange-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-orange-700 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>
+                      {exporting ? "Generating..." : "Download A4 PDF"}
+                    </span>
+                  </button>
 
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-bold text-stone-800 hover:bg-stone-100 cursor-pointer"
-              >
-                <Printer className="h-3.5 w-3.5" />
-                <span>Print A4</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleFillMock}
-                title="Fill Mock Data"
-                className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs font-bold text-amber-800 hover:bg-amber-100 cursor-pointer"
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                <span>Fill Mock</span>
-              </button>
+                  <button
+                    type="button"
+                    onClick={handlePrint}
+                    disabled={!canAdminExport}
+                    title={
+                      canAdminExport
+                        ? "Print A4"
+                        : "Submit the form first to print A4"
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-bold text-stone-800 hover:bg-stone-100 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+                  >
+                    <Printer className="h-3.5 w-3.5" />
+                    <span>Print A4</span>
+                  </button>
+                </>
+              )}
 
               <button
                 type="button"
@@ -602,7 +549,9 @@ export function App() {
         {isEditingCurrent && (
           <div className="flex items-center justify-center gap-3 border-t border-amber-200 bg-amber-50 px-4 py-1 text-xs font-semibold text-amber-900">
             <span>
-              Editing Saved Record — Click &quot;Update Record&quot; to save changes in Convex DB.
+              {session
+                ? "Submitted Record Loaded — You can Update, Download A4 PDF, or Print A4."
+                : "Form Submitted — Thank you! Admin can view, download PDF, and print from Dashboard."}
             </span>
             <button
               type="button"
